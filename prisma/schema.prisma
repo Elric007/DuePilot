@@ -1,0 +1,277 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum WorkspaceType {
+  PERSONAL
+  BUSINESS
+}
+
+enum WorkspaceRole {
+  OWNER
+  ADMIN
+  MEMBER
+  VIEWER
+}
+
+enum DocumentCategory {
+  INSURANCE
+  LEASE
+  CONTRACT
+  WARRANTY
+  TAX
+  COMPLIANCE
+  RECEIPT
+  OTHER
+}
+
+enum DocumentStatus {
+  PROCESSING
+  NEEDS_REVIEW
+  VERIFIED
+  FAILED
+  ARCHIVED
+}
+
+enum ExtractionStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  APPROVED
+  REJECTED
+}
+
+enum DeadlineType {
+  EXPIRATION
+  RENEWAL
+  CANCELLATION_NOTICE
+  PAYMENT
+  WARRANTY
+  CUSTOM
+}
+
+enum DeadlineStatus {
+  UPCOMING
+  OVERDUE
+  COMPLETED
+  POSTPONED
+  CANCELED
+}
+
+enum ReminderStatus {
+  PENDING
+  PROCESSING
+  SENT
+  FAILED
+  CANCELED
+}
+
+enum NotificationChannel {
+  EMAIL
+  IN_APP
+}
+
+enum NotificationDeliveryStatus {
+  SENT
+  FAILED
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String
+  passwordHash String
+  timezone     String   @default("UTC")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  memberships        WorkspaceMember[]
+  uploadedDocuments  Document[]        @relation("UploadedBy")
+  reviewedExtractions Extraction[]     @relation("ReviewedBy")
+  assignedDeadlines  Deadline[]        @relation("AssignedTo")
+  notifications      NotificationLog[]
+  activityLogs       ActivityLog[]
+
+  @@index([email])
+}
+
+model Workspace {
+  id                  String        @id @default(cuid())
+  name                String
+  slug                String        @unique
+  type                WorkspaceType @default(PERSONAL)
+  defaultReminderDays Json          @default("[90, 30, 7, 1]")
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  members      WorkspaceMember[]
+  documents    Document[]
+  deadlines    Deadline[]
+  reminders    Reminder[]
+  notifications NotificationLog[]
+  activityLogs ActivityLog[]
+
+  @@index([slug])
+}
+
+model WorkspaceMember {
+  id          String        @id @default(cuid())
+  workspaceId String
+  userId      String
+  role        WorkspaceRole @default(MEMBER)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId])
+  @@index([userId])
+}
+
+model Document {
+  id               String           @id @default(cuid())
+  workspaceId      String
+  uploadedById     String
+  title            String
+  category         DocumentCategory @default(OTHER)
+  status           DocumentStatus   @default(PROCESSING)
+  currentVersionId String?
+  deletedAt        DateTime?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  workspace  Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  uploadedBy User              @relation("UploadedBy", fields: [uploadedById], references: [id], onDelete: Restrict)
+  versions   DocumentVersion[]
+  deadlines  Deadline[]
+
+  @@index([workspaceId, status, deletedAt])
+  @@index([workspaceId, createdAt(sort: Desc)])
+}
+
+model DocumentVersion {
+  id            String   @id @default(cuid())
+  documentId    String
+  versionNumber Int
+  storagePath   String
+  fileName      String
+  mimeType      String
+  fileSizeBytes Int
+  sha256Hash    String
+  createdAt     DateTime @default(now())
+
+  document   Document    @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  extraction Extraction?
+
+  @@unique([documentId, versionNumber])
+  @@index([documentId, sha256Hash])
+}
+
+model Extraction {
+  id                String           @id @default(cuid())
+  documentVersionId String           @unique
+  status            ExtractionStatus @default(PENDING)
+  modelName         String
+  rawPayload        Json?
+  structuredFields  Json?
+  overallConfidence Float?
+  errorMessage      String?
+  reviewedById      String?
+  reviewedAt        DateTime?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  documentVersion DocumentVersion @relation(fields: [documentVersionId], references: [id], onDelete: Cascade)
+  reviewedBy      User?           @relation("ReviewedBy", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([status])
+}
+
+model Deadline {
+  id               String         @id @default(cuid())
+  workspaceId      String
+  documentId       String?
+  assignedToId     String?
+  title            String
+  description      String?
+  type             DeadlineType   @default(CUSTOM)
+  status           DeadlineStatus @default(UPCOMING)
+  dueDate          DateTime
+  timezone         String         @default("UTC")
+  noticePeriodDays Int?
+  completedAt      DateTime?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  workspace  Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  document   Document?  @relation(fields: [documentId], references: [id], onDelete: SetNull)
+  assignedTo User?      @relation("AssignedTo", fields: [assignedToId], references: [id], onDelete: SetNull)
+  reminders  Reminder[]
+
+  @@index([workspaceId, status, dueDate])
+  @@index([workspaceId, dueDate])
+}
+
+model Reminder {
+  id             String         @id @default(cuid())
+  deadlineId     String
+  workspaceId    String
+  daysBefore     Int
+  scheduledFor   DateTime
+  status         ReminderStatus @default(PENDING)
+  idempotencyKey String         @unique
+  retryCount     Int            @default(0)
+  lastAttemptAt  DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  deadline         Deadline          @relation(fields: [deadlineId], references: [id], onDelete: Cascade)
+  workspace        Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  notificationLogs NotificationLog[]
+
+  @@index([status, scheduledFor])
+  @@index([workspaceId, status])
+}
+
+model NotificationLog {
+  id                String                     @id @default(cuid())
+  reminderId        String?
+  workspaceId       String
+  userId            String
+  channel           NotificationChannel
+  recipient         String
+  status            NotificationDeliveryStatus
+  providerMessageId String?
+  errorMessage      String?
+  readAt            DateTime?
+  createdAt         DateTime                   @default(now())
+
+  reminder  Reminder? @relation(fields: [reminderId], references: [id], onDelete: SetNull)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, userId, readAt])
+  @@index([reminderId])
+}
+
+model ActivityLog {
+  id          String   @id @default(cuid())
+  workspaceId String
+  actorId     String?
+  entityType  String
+  entityId    String
+  action      String
+  metadata    Json?
+  createdAt   DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  actor     User?     @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, createdAt(sort: Desc)])
+}
