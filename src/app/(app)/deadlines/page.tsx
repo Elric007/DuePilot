@@ -1,30 +1,31 @@
-import { CalendarCheck2 } from "lucide-react";
 import { getActiveWorkspaceContext } from "@/lib/workspace-context";
+import { listDeadlines } from "@/services/deadline.service";
+import { DeadlinesClient } from "@/components/deadlines/deadlines-client";
 
 export default async function DeadlinesPage() {
-  const { activeWorkspace } = await getActiveWorkspaceContext();
+  const { user, activeWorkspace } = await getActiveWorkspaceContext();
+  const deadlines = await listDeadlines(user.id, activeWorkspace.id);
 
   return (
-    <div className="space-y-5">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight text-[#141A15]">Deadlines</h1>
-        <p className="text-sm text-[#5C655E] mt-0.5">
-          Actionable deadlines for {activeWorkspace.name}.
-        </p>
-      </div>
-
-      <div className="rounded-xl border border-[#E5E7E2] bg-white p-12 text-center">
-        <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl border border-[#E5E7E2] bg-[#F7F8F5] text-[#5C655E] mb-3">
-          <CalendarCheck2 className="h-5 w-5" />
-        </div>
-        <h2 className="text-sm font-semibold text-[#141A15]">
-          Deadline &amp; Reminder Engine (Phase 4)
-        </h2>
-        <p className="mt-1 text-xs text-[#5C655E] max-w-md mx-auto">
-          Deterministic deadline management, completion/postpone workflows, and scheduled email
-          reminders will be implemented in Phase 4.
-        </p>
-      </div>
-    </div>
+    <DeadlinesClient
+      workspaceId={activeWorkspace.id}
+      deadlines={deadlines.map((d) => ({
+        id: d.id,
+        title: d.title,
+        description: d.description,
+        type: d.type,
+        status: d.status,
+        dueDate: d.dueDate.toISOString(),
+        document: d.document ? { id: d.document.id, title: d.document.title } : null,
+        assignedTo: d.assignedTo
+          ? { id: d.assignedTo.id, name: d.assignedTo.name }
+          : null,
+        reminders: d.reminders.map((r) => ({
+          id: r.id,
+          daysBefore: r.daysBefore,
+          status: r.status,
+        })),
+      }))}
+    />
   );
 }
